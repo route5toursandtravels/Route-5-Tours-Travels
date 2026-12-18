@@ -646,8 +646,8 @@ function Contact() {
     >
       <SectionHeading
         no="09"
-        label="Contact Us"
-        title="Every Successful Journey Begins With a Conversation."
+        label="Get In Touch"
+        title="Contact Us"
       />
       <div className="mt-14 grid gap-8 lg:grid-cols-5">
         <Reveal className="lg:col-span-2">
@@ -740,6 +740,15 @@ function Contact() {
                 className="inline-flex items-center gap-2 rounded-full bg-[#25D366] px-5 py-3 text-sm font-semibold text-white hover:brightness-110"
               >
                 <MessageCircle size={16} /> WhatsApp
+              </a>
+              <a
+                href="https://www.instagram.com/route5toursandtravels?utm_source=qr&amp;avpt=OGl1ZWRoNXd4cHlv"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-full border border-white/25 px-5 py-3 text-sm font-semibold text-white hover:bg-white/10"
+                aria-label="Open Route 5 Tours and Travels on Instagram"
+              >
+                Instagram
               </a>
             </div>
           </div>
