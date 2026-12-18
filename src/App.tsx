@@ -920,6 +920,15 @@ function Footer() {
           >
             {EMAIL}
           </a>
+          <a
+            href="https://www.instagram.com/route5toursandtravels?utm_source=qr&amp;avpt=OGl1ZWRoNXd4cHlv"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 block hover:text-saffron-400"
+            aria-label="Visit Route 5 Tours and Travels on Instagram"
+          >
+            Instagram
+          </a>
         </div>
       </div>
 
