@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Send, Star, Trash2 } from "lucide-react";
+import { Send, Star } from "lucide-react";
 
 type Review = {
   id: string;
@@ -8,19 +8,17 @@ type Review = {
   rating: number;
   reviewText: string;
   createdAt: string;
-  updatedAt?: string;
 };
 
 type ReviewPage = {
   reviews: Review[];
   cursor: string | null;
   hasMore: boolean;
+  hasSubmitted?: boolean;
 };
 
-type ReviewFields = Pick<Review, "displayName" | "tripDetails" | "rating" | "reviewText">;
-
 const OWNER_KEY_STORAGE = "route5-review-browser-owner";
-const OWNED_IDS_STORAGE = "route5-review-owned-ids";
+const SUBMITTED_STORAGE = "route5-review-submitted";
 const inputClass =
   "w-full rounded-xl border border-navy-900/15 bg-white px-4 py-3 text-sm outline-none transition focus:border-saffron-500 focus:ring-2 focus:ring-saffron-500/30";
 
@@ -39,18 +37,17 @@ function readOrCreateOwnerKey(): string {
   try {
     window.localStorage.setItem(OWNER_KEY_STORAGE, created);
   } catch {
-    // Review ownership will last for this browser session if storage is disabled.
+    // Review submission is still checked by the server for this session key.
   }
   return created;
 }
 
-function readOwnedIds(): string[] {
-  if (typeof window === "undefined") return [];
+function readSubmittedFlag(): boolean {
+  if (typeof window === "undefined") return false;
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(OWNED_IDS_STORAGE) || "[]");
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    return window.localStorage.getItem(SUBMITTED_STORAGE) === "true";
   } catch {
-    return [];
+    return false;
   }
 }
 
@@ -95,68 +92,7 @@ function RatingPicker({ value, onChange, label }: { value: number; onChange: (va
   );
 }
 
-function ReviewCard({
-  review,
-  isOwner,
-  ownerKey,
-  onUpdated,
-  onDeleted,
-}: {
-  review: Review;
-  isOwner: boolean;
-  ownerKey: string;
-  onUpdated: (review: Review) => void;
-  onDeleted: (id: string) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<ReviewFields>({
-    displayName: review.displayName,
-    tripDetails: review.tripDetails,
-    rating: review.rating,
-    reviewText: review.reviewText,
-  });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function sendManagement(action: string, fields: Record<string, unknown> = {}) {
-    const response = await fetch("/api/reviews", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ action, id: review.id, ownerKey, ...fields }),
-    });
-    const data = (await response.json()) as { review?: Review; error?: string };
-    if (!response.ok) throw new Error(data.error || "Could not manage this review.");
-    return data;
-  }
-
-  async function saveEdit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const data = await sendManagement("update", draft);
-      if (data.review) onUpdated(data.review);
-      setEditing(false);
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save changes.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function deleteReview() {
-    if (!window.confirm("Permanently delete this review? This cannot be undone.")) return;
-    setBusy(true);
-    setError("");
-    try {
-      await sendManagement("delete");
-      onDeleted(review.id);
-    } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : "Could not delete this review.");
-      setBusy(false);
-    }
-  }
-
+function ReviewCard({ review }: { review: Review }) {
   return (
     <article className="rounded-2xl border border-navy-900/10 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -173,74 +109,9 @@ function ReviewCard({
         </time>
       </div>
       <div className="mt-3"><StarRating rating={review.rating} /></div>
-      {editing ? (
-        <form onSubmit={saveEdit} className="mt-5 space-y-4 rounded-xl bg-[#faf8f3] p-4">
-          <h5 className="font-semibold text-navy-900">Edit your review</h5>
-          <label className="block text-sm font-medium text-navy-900" htmlFor={`edit-name-${review.id}`}>
-            Your name
-            <input
-              id={`edit-name-${review.id}`}
-              className={`${inputClass} mt-1`}
-              value={draft.displayName}
-              onChange={(event) => setDraft({ ...draft, displayName: event.target.value })}
-              maxLength={80}
-              minLength={2}
-              required
-            />
-          </label>
-          <label className="block text-sm font-medium text-navy-900" htmlFor={`edit-trip-${review.id}`}>
-            Trip details
-            <input
-              id={`edit-trip-${review.id}`}
-              className={`${inputClass} mt-1`}
-              value={draft.tripDetails}
-              onChange={(event) => setDraft({ ...draft, tripDetails: event.target.value })}
-              maxLength={180}
-              minLength={3}
-              required
-            />
-          </label>
-          <RatingPicker value={draft.rating} onChange={(next) => setDraft({ ...draft, rating: next })} label="Update rating" />
-          <label className="block text-sm font-medium text-navy-900" htmlFor={`edit-text-${review.id}`}>
-            Your review
-            <textarea
-              id={`edit-text-${review.id}`}
-              className={`${inputClass} mt-1`}
-              value={draft.reviewText}
-              onChange={(event) => setDraft({ ...draft, reviewText: event.target.value })}
-              maxLength={1500}
-              minLength={10}
-              rows={4}
-              required
-            />
-          </label>
-          <div className="flex flex-wrap gap-3">
-            <button disabled={busy} className="rounded-full bg-navy-900 px-5 py-3 text-sm font-semibold text-white disabled:opacity-60">
-              {busy ? "Saving…" : "Save changes"}
-            </button>
-            <button type="button" disabled={busy} onClick={() => setEditing(false)} className="rounded-full border border-navy-900/20 px-5 py-3 text-sm font-semibold text-navy-900">
-              Cancel
-            </button>
-          </div>
-        </form>
-      ) : (
-        <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-navy-800/80">
-          {review.reviewText}
-        </p>
-      )}
-
-      {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
-
-      {isOwner && !editing && (
-        <div className="mt-4 flex flex-wrap gap-3 border-t border-navy-900/10 pt-3">
-          <button type="button" disabled={busy} onClick={() => setEditing(true)} className="rounded-full border border-navy-900/20 px-4 py-2 text-sm font-semibold text-navy-900 disabled:opacity-50">
-            Edit review
-          </button>
-          <button type="button" disabled={busy} onClick={() => void deleteReview()} className="inline-flex items-center gap-2 rounded-full border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">
-            <Trash2 size={15} /> Delete review
-          </button>
-        </div>
-      )}
+      <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-navy-800/80">
+        {review.reviewText}
+      </p>
     </article>
   );
 }
@@ -253,6 +124,7 @@ export default function Reviews() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [hasSubmitted, setHasSubmitted] = useState(readSubmittedFlag);
   const [submitMessage, setSubmitMessage] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -261,7 +133,15 @@ export default function Reviews() {
   const [reviewText, setReviewText] = useState("");
   const [website, setWebsite] = useState("");
   const [ownerKey] = useState(readOrCreateOwnerKey);
-  const [ownedIds, setOwnedIds] = useState<string[]>(readOwnedIds);
+
+  function markSubmitted() {
+    setHasSubmitted(true);
+    try {
+      window.localStorage.setItem(SUBMITTED_STORAGE, "true");
+    } catch {
+      // The API still enforces the browser key if local storage is unavailable.
+    }
+  }
 
   async function loadPage(nextCursor: string | null = null) {
     setLoadError("");
@@ -269,13 +149,17 @@ export default function Reviews() {
     else setLoading(true);
 
     try {
-      const query = nextCursor ? `?cursor=${encodeURIComponent(nextCursor)}` : "";
+      const parameters = new URLSearchParams();
+      if (nextCursor) parameters.set("cursor", nextCursor);
+      else if (ownerKey) parameters.set("ownerKey", ownerKey);
+      const query = parameters.size ? `?${parameters.toString()}` : "";
       const response = await fetch(`/api/reviews${query}`, { headers: { Accept: "application/json" } });
       const data = (await response.json()) as ReviewPage & { error?: string };
       if (!response.ok) throw new Error(data.error || "Could not load reviews.");
       setReviews((current) => nextCursor ? [...current, ...data.reviews] : data.reviews);
       setCursor(data.cursor);
       setHasMore(data.hasMore);
+      if (!nextCursor && data.hasSubmitted) markSubmitted();
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Could not load reviews right now.");
     } finally {
@@ -288,30 +172,6 @@ export default function Reviews() {
     void loadPage();
   }, []);
 
-  function addOwnedId(id: string) {
-    setOwnedIds((current) => {
-      const next = current.includes(id) ? current : [...current, id];
-      try {
-        window.localStorage.setItem(OWNED_IDS_STORAGE, JSON.stringify(next));
-      } catch {
-        // Ownership remains available for this session even if persistent browser storage is disabled.
-      }
-      return next;
-    });
-  }
-
-  function removeOwnedId(id: string) {
-    setOwnedIds((current) => {
-      const next = current.filter((ownedId) => ownedId !== id);
-      try {
-        window.localStorage.setItem(OWNED_IDS_STORAGE, JSON.stringify(next));
-      } catch {
-        // The server-side review has already been deleted.
-      }
-      return next;
-    });
-  }
-
   async function submitReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitting(true);
@@ -319,22 +179,23 @@ export default function Reviews() {
     setSubmitMessage("");
 
     try {
-      if (!ownerKey) throw new Error("This browser could not establish review ownership. Please use a modern browser and try again.");
+      if (!ownerKey) throw new Error("This browser could not establish a review profile. Please use a modern browser and try again.");
       const response = await fetch("/api/reviews", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ displayName, tripDetails, rating, reviewText, website, ownerKey }),
       });
       const data = (await response.json()) as { review?: Review; error?: string };
+      if (response.status === 409) {
+        markSubmitted();
+        setSubmitMessage(data.error || "This browser profile has already submitted a review.");
+        return;
+      }
       if (!response.ok) throw new Error(data.error || "Could not save your review.");
 
-      if (data.review) {
-        setReviews((current) => [data.review!, ...current]);
-        addOwnedId(data.review.id);
-        setSubmitMessage("Thanks—your review is posted. Edit and delete controls are available in this browser.");
-      } else {
-        setSubmitMessage("Thanks for your review.");
-      }
+      if (data.review) setReviews((current) => [data.review!, ...current]);
+      markSubmitted();
+      setSubmitMessage("Thank you—your review is posted and will remain visible to other visitors.");
       setDisplayName("");
       setTripDetails("");
       setRating(5);
@@ -345,15 +206,6 @@ export default function Reviews() {
     } finally {
       setSubmitting(false);
     }
-  }
-
-  function updateReview(updated: Review) {
-    setReviews((current) => current.map((review) => review.id === updated.id ? updated : review));
-  }
-
-  function deleteReview(id: string) {
-    setReviews((current) => current.filter((review) => review.id !== id));
-    removeOwnedId(id);
   }
 
   return (
@@ -370,84 +222,90 @@ export default function Reviews() {
         </div>
 
         <div className="mt-12 grid gap-8 lg:grid-cols-2 lg:items-start">
-          <form onSubmit={submitReview} className="rounded-3xl border border-navy-900/10 bg-white p-6 shadow-xl sm:p-8">
-            <h3 className="font-display text-2xl font-bold text-navy-900">Write a review</h3>
-            <p className="mt-2 text-sm text-navy-800/65">
-              Your name, rating, trip details, and review will be visible to visitors.
-            </p>
-            <p className="mt-2 text-xs leading-relaxed text-navy-800/55">
-              Edit and delete controls are recognized in the same browser profile used to post. Switching devices or clearing browser data loses that automatic recognition.
-            </p>
-
-            <label className="mt-6 block text-sm font-semibold text-navy-900" htmlFor="review-name">
-              Your name
-              <input
-                id="review-name"
-                className={`${inputClass} mt-2`}
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
-                autoComplete="name"
-                maxLength={80}
-                minLength={2}
-                required
-              />
-            </label>
-
-            <label className="mt-4 block text-sm font-semibold text-navy-900" htmlFor="review-trip">
-              Trip details (destination or route)
-              <input
-                id="review-trip"
-                className={`${inputClass} mt-2`}
-                value={tripDetails}
-                onChange={(event) => setTripDetails(event.target.value)}
-                placeholder="For example: Mangaluru to Coorg, 3 days"
-                maxLength={180}
-                minLength={3}
-                required
-              />
-            </label>
-
-            <div className="mt-5"><RatingPicker value={rating} onChange={setRating} label="Your rating" /></div>
-
-            <label className="mt-5 block text-sm font-semibold text-navy-900" htmlFor="review-text">
-              Your review
-              <textarea
-                id="review-text"
-                className={`${inputClass} mt-2`}
-                value={reviewText}
-                onChange={(event) => setReviewText(event.target.value)}
-                placeholder="What did you enjoy about the journey?"
-                maxLength={1500}
-                minLength={10}
-                rows={5}
-                required
-              />
-            </label>
-            <div className="mt-1 text-right text-xs text-navy-800/50">{reviewText.length}/1500</div>
-
-            <div className="absolute -left-[10000px] top-auto h-px w-px overflow-hidden" aria-hidden="true">
-              <label htmlFor="review-website">Leave this field empty</label>
-              <input
-                id="review-website"
-                name="website"
-                tabIndex={-1}
-                autoComplete="off"
-                value={website}
-                onChange={(event) => setWebsite(event.target.value)}
-              />
+          {hasSubmitted ? (
+            <div className="rounded-3xl border border-navy-900/10 bg-white p-6 shadow-xl sm:p-8" role="status">
+              <h3 className="font-display text-2xl font-bold text-navy-900">Review already submitted</h3>
+              <p className="mt-3 text-sm leading-relaxed text-navy-800/70">
+                One review is allowed from this browser profile. Published reviews stay visible to other visitors and cannot be edited or deleted.
+              </p>
+              {submitMessage && <p className="mt-4 text-sm font-medium text-green-800">{submitMessage}</p>}
             </div>
+          ) : (
+            <form onSubmit={submitReview} className="rounded-3xl border border-navy-900/10 bg-white p-6 shadow-xl sm:p-8">
+              <h3 className="font-display text-2xl font-bold text-navy-900">Write a review</h3>
+              <p className="mt-2 text-sm text-navy-800/65">
+                Your name, rating, trip details, and review will be visible to visitors. You can submit once from this browser profile; reviews are permanent and cannot be changed or removed.
+              </p>
 
-            {submitError && <p className="mt-4 text-sm font-medium text-red-700" role="alert">{submitError}</p>}
-            {submitMessage && <p className="mt-4 text-sm font-medium text-green-800" role="status">{submitMessage}</p>}
+              <label className="mt-6 block text-sm font-semibold text-navy-900" htmlFor="review-name">
+                Your name
+                <input
+                  id="review-name"
+                  className={`${inputClass} mt-2`}
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  autoComplete="name"
+                  maxLength={80}
+                  minLength={2}
+                  required
+                />
+              </label>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-navy-900 py-4 font-semibold text-white transition hover:bg-saffron-500 hover:text-navy-950 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {submitting ? "Posting…" : "Post Review"} <Send size={18} />
-            </button>
-          </form>
+              <label className="mt-4 block text-sm font-semibold text-navy-900" htmlFor="review-trip">
+                Trip details (destination or route)
+                <input
+                  id="review-trip"
+                  className={`${inputClass} mt-2`}
+                  value={tripDetails}
+                  onChange={(event) => setTripDetails(event.target.value)}
+                  placeholder="For example: Mangaluru to Coorg, 3 days"
+                  maxLength={180}
+                  minLength={3}
+                  required
+                />
+              </label>
+
+              <div className="mt-5"><RatingPicker value={rating} onChange={setRating} label="Your rating" /></div>
+
+              <label className="mt-5 block text-sm font-semibold text-navy-900" htmlFor="review-text">
+                Your review
+                <textarea
+                  id="review-text"
+                  className={`${inputClass} mt-2`}
+                  value={reviewText}
+                  onChange={(event) => setReviewText(event.target.value)}
+                  placeholder="What did you enjoy about the journey?"
+                  maxLength={1500}
+                  minLength={10}
+                  rows={5}
+                  required
+                />
+              </label>
+              <div className="mt-1 text-right text-xs text-navy-800/50">{reviewText.length}/1500</div>
+
+              <div className="absolute -left-[10000px] top-auto h-px w-px overflow-hidden" aria-hidden="true">
+                <label htmlFor="review-website">Leave this field empty</label>
+                <input
+                  id="review-website"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={website}
+                  onChange={(event) => setWebsite(event.target.value)}
+                />
+              </div>
+
+              {submitError && <p className="mt-4 text-sm font-medium text-red-700" role="alert">{submitError}</p>}
+
+              <button
+                type="submit"
+                disabled={submitting || loading}
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-navy-900 py-4 font-semibold text-white transition hover:bg-saffron-500 hover:text-navy-950 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {submitting ? "Posting…" : "Post Review"} <Send size={18} />
+              </button>
+            </form>
+          )}
 
           <div>
             <h3 className="font-display text-2xl font-bold text-navy-900">Traveller experiences</h3>
@@ -465,16 +323,7 @@ export default function Reviews() {
             )}
 
             <div className="mt-5 space-y-4">
-              {reviews.map((review) => (
-                <ReviewCard
-                  key={review.id}
-                  review={review}
-                  isOwner={ownedIds.includes(review.id)}
-                  ownerKey={ownerKey}
-                  onUpdated={updateReview}
-                  onDeleted={deleteReview}
-                />
-              ))}
+              {reviews.map((review) => <ReviewCard key={review.id} review={review} />)}
             </div>
 
             {hasMore && cursor && (

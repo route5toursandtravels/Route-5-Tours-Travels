@@ -1,34 +1,23 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { del, get, list, put } from "@vercel/blob";
+import { createHash, randomUUID } from "node:crypto";
+import { get, list, put } from "@vercel/blob";
 
 const PREFIX = "reviews/";
 const PAGE_SIZE = 30;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SCAN_PAGE_SIZE = 100;
 const OWNER_KEY_PATTERN = /^[0-9a-f]{64}$/i;
 
 function normalizeText(value, maxLength) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
+function hashOwnerKey(ownerKey) {
+  return createHash("sha256").update(ownerKey).digest("hex");
+}
+
 function publicReview(review) {
   if (!review) return null;
-  const { ownerHash: _ownerHash, managementHash: _managementHash, ...visible } = review;
+  const { ownerHash: _ownerHash, ...visible } = review;
   return visible;
-}
-
-function hashOwnerKey(ownerKey) {
-  return createHash("sha256").update(ownerKey).digest();
-}
-
-function ownerKeyMatches(storedHash, ownerKey) {
-  if (typeof storedHash !== "string" || !OWNER_KEY_PATTERN.test(ownerKey)) return false;
-  try {
-    const expected = Buffer.from(storedHash, "hex");
-    const supplied = hashOwnerKey(ownerKey);
-    return expected.length === supplied.length && timingSafeEqual(expected, supplied);
-  } catch {
-    return false;
-  }
 }
 
 async function loadBlob(pathname) {
@@ -41,19 +30,24 @@ async function loadBlob(pathname) {
   };
 }
 
-async function findReviewRecord(id) {
-  const direct = await loadBlob(`${PREFIX}${id}.json`);
-  if (direct) return direct;
+async function hasReviewForOwner(ownerHash) {
+  // New reviews use a deterministic per-browser path, which also prevents two
+  // simultaneous requests from creating two reviews for the same profile.
+  const canonical = await loadBlob(`${PREFIX}by-owner-${ownerHash}.json`);
+  if (canonical) return true;
 
-  // Also recognize records created by the original review API.
+  // Look through older records created before deterministic owner paths existed.
   let cursor;
   do {
-    const page = await list({ prefix: PREFIX, limit: 100, cursor });
-    const match = page.blobs.find((blob) => blob.pathname.endsWith(`-${id}.json`));
-    if (match) return await loadBlob(match.pathname);
+    const page = await list({ prefix: PREFIX, limit: SCAN_PAGE_SIZE, cursor });
+    for (const blob of page.blobs) {
+      const saved = await loadBlob(blob.pathname);
+      if (saved?.review?.ownerHash === ownerHash) return true;
+    }
     cursor = page.hasMore ? page.cursor : undefined;
   } while (cursor);
-  return null;
+
+  return false;
 }
 
 function validateReviewFields(body) {
@@ -73,55 +67,6 @@ function validateReviewFields(body) {
   return { fields: { displayName, tripDetails, rating, reviewText } };
 }
 
-async function handleManagement(body, response) {
-  const action = body.action;
-  const id = normalizeText(body.id, 36);
-  const ownerKey = normalizeText(body.ownerKey, 128);
-  if (!UUID_PATTERN.test(id) || !OWNER_KEY_PATTERN.test(ownerKey)) {
-    return response.status(400).json({ error: "Invalid review request." });
-  }
-
-  try {
-    const record = await findReviewRecord(id);
-    if (!record || !ownerKeyMatches(record.review.ownerHash, ownerKey)) {
-      return response.status(403).json({ error: "This browser is not the owner of that review." });
-    }
-
-    if (action === "authorize") {
-      return response.status(200).json({ review: publicReview(record.review) });
-    }
-
-    if (action === "delete") {
-      await del(record.pathname, { ifMatch: record.blob.etag });
-      return response.status(200).json({ deleted: true, id });
-    }
-
-    if (action === "update") {
-      const validation = validateReviewFields(body);
-      if (validation.error) return response.status(400).json({ error: validation.error });
-
-      const updated = {
-        ...record.review,
-        ...validation.fields,
-        updatedAt: new Date().toISOString(),
-      };
-      await put(record.pathname, JSON.stringify(updated), {
-        access: "private",
-        addRandomSuffix: false,
-        allowOverwrite: true,
-        contentType: "application/json",
-        ifMatch: record.blob.etag,
-      });
-      return response.status(200).json({ review: publicReview(updated) });
-    }
-
-    return response.status(400).json({ error: "Unknown review action." });
-  } catch (error) {
-    console.error("Review management failed", error);
-    return response.status(500).json({ error: "Could not manage this review right now." });
-  }
-}
-
 export default async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store, max-age=0");
 
@@ -138,10 +83,17 @@ export default async function handler(request, response) {
       );
 
       reviews.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const rawOwnerKey = request.query?.ownerKey;
+      const ownerKey = typeof rawOwnerKey === "string" ? rawOwnerKey : "";
+      const hasSubmitted = !cursor && OWNER_KEY_PATTERN.test(ownerKey)
+        ? await hasReviewForOwner(hashOwnerKey(ownerKey))
+        : undefined;
+
       return response.status(200).json({
         reviews: reviews.filter(Boolean),
         cursor: page.hasMore ? page.cursor ?? null : null,
         hasMore: page.hasMore,
+        ...(hasSubmitted === undefined ? {} : { hasSubmitted }),
       });
     } catch (error) {
       console.error("Review list failed", error);
@@ -167,8 +119,8 @@ export default async function handler(request, response) {
   }
 
   const body = request.body && typeof request.body === "object" ? request.body : {};
-  if (["authorize", "update", "delete"].includes(body.action)) {
-    return handleManagement(body, response);
+  if (body.action) {
+    return response.status(403).json({ error: "Published reviews cannot be edited or deleted." });
   }
 
   if (normalizeText(body.website, 200)) {
@@ -183,20 +135,36 @@ export default async function handler(request, response) {
   const validation = validateReviewFields(body);
   if (validation.error) return response.status(400).json({ error: validation.error });
 
-  const id = randomUUID();
-  const review = {
-    id,
-    ...validation.fields,
-    createdAt: new Date().toISOString(),
-    ownerHash: hashOwnerKey(ownerKey).toString("hex"),
-  };
-
+  const ownerHash = hashOwnerKey(ownerKey);
   try {
-    await put(`${PREFIX}${id}.json`, JSON.stringify(review), {
-      access: "private",
-      addRandomSuffix: false,
-      contentType: "application/json",
-    });
+    if (await hasReviewForOwner(ownerHash)) {
+      return response.status(409).json({ error: "This browser profile has already submitted its one review." });
+    }
+
+    const review = {
+      id: randomUUID(),
+      ...validation.fields,
+      createdAt: new Date().toISOString(),
+      ownerHash,
+    };
+    const pathname = `${PREFIX}by-owner-${ownerHash}.json`;
+
+    try {
+      await put(pathname, JSON.stringify(review), {
+        access: "private",
+        addRandomSuffix: false,
+        allowOverwrite: false,
+        contentType: "application/json",
+      });
+    } catch (saveError) {
+      // A concurrent request from the same browser profile may have won the
+      // unique-path write after the duplicate check.
+      if (await loadBlob(pathname)) {
+        return response.status(409).json({ error: "This browser profile has already submitted its one review." });
+      }
+      throw saveError;
+    }
+
     return response.status(201).json({ review: publicReview(review) });
   } catch (error) {
     console.error("Review save failed", error);
