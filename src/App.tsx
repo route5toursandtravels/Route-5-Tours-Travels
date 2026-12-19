@@ -12,7 +12,6 @@ import {
 import Reviews from "./Reviews";
 import {
   ABOUT_CARDS,
-  EMAIL,
   IMG,
   JOURNEY,
   Logo,
@@ -906,12 +905,6 @@ function Footer() {
               {n}
             </a>
           ))}
-          <a
-            href={`mailto:${EMAIL}`}
-            className="block break-all hover:text-saffron-400"
-          >
-            {EMAIL}
-          </a>
           <a
             href="https://www.instagram.com/route5toursandtravels?utm_source=qr&amp;avpt=OGl1ZWRoNXd4cHlv"
             target="_blank"

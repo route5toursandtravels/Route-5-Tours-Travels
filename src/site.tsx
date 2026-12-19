@@ -33,7 +33,6 @@ import {
  * Business details
  * ------------------------------------------------------------------ */
 export const PHONES = ["9964290139", "9743865929"];
-export const EMAIL = "callroute5toursandtravels@gmail.com";
 export const WHATSAPP = "919964290139";
 
 export const NAV: [string, string][] = [
@@ -358,5 +357,4 @@ export function Logo({ light = true }: { light?: boolean }) {
     </a>
   );
 }
-
 
