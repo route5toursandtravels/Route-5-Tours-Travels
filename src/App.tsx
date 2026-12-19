@@ -613,6 +613,7 @@ function Contact() {
     pax: "",
     note: "",
   });
+  const [recipient, setRecipient] = useState(WHATSAPP);
 
   const set =
     (key: keyof typeof form) =>
@@ -621,18 +622,21 @@ function Contact() {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const message = `Hello Route 5 Tours & Travels,%0A%0AName: ${encodeURIComponent(
-      form.name
-    )}%0APhone: ${encodeURIComponent(form.phone)}%0APickup: ${encodeURIComponent(
-      form.from
-    )}%0ADestination: ${encodeURIComponent(
-      form.to
-    )}%0ATravel date: ${encodeURIComponent(
-      form.date
-    )}%0APassengers: ${encodeURIComponent(
-      form.pax
-    )}%0AMessage: ${encodeURIComponent(form.note)}`;
-    window.open(`https://wa.me/${WHATSAPP}?text=${message}`, "_blank");
+    const message = [
+      "Hello Route 5 Tours & Travels,",
+      "",
+      "Trip enquiry:",
+      `Name: ${form.name.trim()}`,
+      `Phone number: ${form.phone.trim()}`,
+      `Pickup location: ${form.from.trim()}`,
+      `Destination(s): ${form.to.trim()}`,
+      `Travel date: ${form.date || "Not specified"}`,
+      `Passengers: ${form.pax || "Not specified"}`,
+      `Additional trip details: ${form.note.trim() || "Not provided"}`,
+    ].join("\n");
+    const whatsappUrl = new URL(`https://wa.me/${recipient}`);
+    whatsappUrl.searchParams.set("text", message);
+    window.open(whatsappUrl.toString(), "_blank", "noopener,noreferrer");
   };
 
   const input =
@@ -743,8 +747,7 @@ function Contact() {
           >
             <h3 className="font-display text-2xl font-bold">Plan Your Trip</h3>
             <p className="mt-1 text-sm text-navy-800/65">
-              Fill in your details and we'll receive your enquiry instantly on
-              WhatsApp.
+              Choose a WhatsApp number. Your trip details will be filled into a message; review it and tap Send in WhatsApp.
             </p>
 
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
@@ -763,6 +766,21 @@ function Contact() {
                 value={form.phone}
                 onChange={set("phone")}
               />
+              <label className="block text-sm font-semibold text-navy-900 sm:col-span-2" htmlFor="trip-whatsapp-recipient">
+                Send enquiry to
+                <select
+                  id="trip-whatsapp-recipient"
+                  className={`${input} mt-2`}
+                  value={recipient}
+                  onChange={(event) => setRecipient(event.target.value)}
+                >
+                  {PHONES.map((number) => (
+                    <option key={number} value={`91${number}`}>
+                      +91 {number}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <input
                 required
                 className={input}
