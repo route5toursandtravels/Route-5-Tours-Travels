@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Copy, Send, Star, Trash2 } from "lucide-react";
+import { Send, Star, Trash2 } from "lucide-react";
 
 type Review = {
   id: string;
@@ -18,19 +18,39 @@ type ReviewPage = {
 };
 
 type ReviewFields = Pick<Review, "displayName" | "tripDetails" | "rating" | "reviewText">;
-type ReviewCodes = Record<string, string>;
 
-const CODE_STORAGE_KEY = "route5-review-management-codes";
+const OWNER_KEY_STORAGE = "route5-review-browser-owner";
+const OWNED_IDS_STORAGE = "route5-review-owned-ids";
 const inputClass =
   "w-full rounded-xl border border-navy-900/15 bg-white px-4 py-3 text-sm outline-none transition focus:border-saffron-500 focus:ring-2 focus:ring-saffron-500/30";
 
-function readSavedCodes(): ReviewCodes {
-  if (typeof window === "undefined") return {};
+function readOrCreateOwnerKey(): string {
+  if (typeof window === "undefined") return "";
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(CODE_STORAGE_KEY) || "{}");
-    return parsed && typeof parsed === "object" ? parsed : {};
+    const existing = window.localStorage.getItem(OWNER_KEY_STORAGE);
+    if (existing && /^[0-9a-f]{64}$/i.test(existing)) return existing;
   } catch {
-    return {};
+    // A session-only key can still identify this browser until it is closed.
+  }
+
+  const bytes = new Uint8Array(32);
+  window.crypto.getRandomValues(bytes);
+  const created = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  try {
+    window.localStorage.setItem(OWNER_KEY_STORAGE, created);
+  } catch {
+    // Review ownership will last for this browser session if storage is disabled.
+  }
+  return created;
+}
+
+function readOwnedIds(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(OWNED_IDS_STORAGE) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
   }
 }
 
@@ -77,19 +97,17 @@ function RatingPicker({ value, onChange, label }: { value: number; onChange: (va
 
 function ReviewCard({
   review,
-  managementCode,
-  onCodeSaved,
+  isOwner,
+  ownerKey,
   onUpdated,
   onDeleted,
 }: {
   review: Review;
-  managementCode?: string;
-  onCodeSaved: (id: string, code: string) => void;
+  isOwner: boolean;
+  ownerKey: string;
   onUpdated: (review: Review) => void;
   onDeleted: (id: string) => void;
 }) {
-  const [codeInput, setCodeInput] = useState(managementCode || "");
-  const [unlocked, setUnlocked] = useState(Boolean(managementCode));
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<ReviewFields>({
     displayName: review.displayName,
@@ -104,25 +122,11 @@ function ReviewCard({
     const response = await fetch("/api/reviews", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ action, id: review.id, managementCode: codeInput, ...fields }),
+      body: JSON.stringify({ action, id: review.id, ownerKey, ...fields }),
     });
     const data = (await response.json()) as { review?: Review; error?: string };
     if (!response.ok) throw new Error(data.error || "Could not manage this review.");
     return data;
-  }
-
-  async function unlockReview() {
-    setBusy(true);
-    setError("");
-    try {
-      await sendManagement("authorize");
-      setUnlocked(true);
-      onCodeSaved(review.id, codeInput.trim());
-    } catch (unlockError) {
-      setError(unlockError instanceof Error ? unlockError.message : "Could not unlock this review.");
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function saveEdit(event: FormEvent<HTMLFormElement>) {
@@ -227,48 +231,16 @@ function ReviewCard({
 
       {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
 
-      {!editing && (
-        <details className="mt-4 border-t border-navy-900/10 pt-3">
-          <summary className="cursor-pointer text-sm font-semibold text-navy-900">Manage this review</summary>
-          {!unlocked ? (
-            <div className="mt-3">
-              <p className="text-xs leading-relaxed text-navy-800/65">
-                Only the reviewer can edit or delete this post. Enter its private management code.
-              </p>
-              <label className="mt-2 block text-sm font-medium text-navy-900" htmlFor={`manage-code-${review.id}`}>
-                Private management code
-                <input
-                  id={`manage-code-${review.id}`}
-                  type="password"
-                  className={`${inputClass} mt-1`}
-                  value={codeInput}
-                  onChange={(event) => setCodeInput(event.target.value)}
-                  autoComplete="off"
-                />
-              </label>
-              <button
-                type="button"
-                disabled={busy || codeInput.trim().length < 32}
-                onClick={() => void unlockReview()}
-                className="mt-3 rounded-full border border-navy-900/20 px-4 py-2 text-sm font-semibold text-navy-900 disabled:opacity-50"
-              >
-                {busy ? "Checking…" : "Unlock"}
-              </button>
-            </div>
-          ) : (
-            <div className="mt-3 flex flex-wrap gap-3">
-              <button type="button" disabled={busy} onClick={() => setEditing(true)} className="rounded-full border border-navy-900/20 px-4 py-2 text-sm font-semibold text-navy-900 disabled:opacity-50">
-                Edit review
-              </button>
-              <button type="button" disabled={busy} onClick={() => void deleteReview()} className="inline-flex items-center gap-2 rounded-full border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">
-                <Trash2 size={15} /> Delete review
-              </button>
-            </div>
-          )}
-        </details>
+      {isOwner && !editing && (
+        <div className="mt-4 flex flex-wrap gap-3 border-t border-navy-900/10 pt-3">
+          <button type="button" disabled={busy} onClick={() => setEditing(true)} className="rounded-full border border-navy-900/20 px-4 py-2 text-sm font-semibold text-navy-900 disabled:opacity-50">
+            Edit review
+          </button>
+          <button type="button" disabled={busy} onClick={() => void deleteReview()} className="inline-flex items-center gap-2 rounded-full border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">
+            <Trash2 size={15} /> Delete review
+          </button>
+        </div>
       )}
-
-      <p className="mt-3 break-all text-[10px] text-navy-800/40">Review reference: {review.id}</p>
     </article>
   );
 }
@@ -283,13 +255,13 @@ export default function Reviews() {
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState("");
   const [submitError, setSubmitError] = useState("");
-  const [newManagementCode, setNewManagementCode] = useState("");
-  const [managementCodes, setManagementCodes] = useState<ReviewCodes>(readSavedCodes);
   const [displayName, setDisplayName] = useState("");
   const [tripDetails, setTripDetails] = useState("");
   const [rating, setRating] = useState(5);
   const [reviewText, setReviewText] = useState("");
   const [website, setWebsite] = useState("");
+  const [ownerKey] = useState(readOrCreateOwnerKey);
+  const [ownedIds, setOwnedIds] = useState<string[]>(readOwnedIds);
 
   async function loadPage(nextCursor: string | null = null) {
     setLoadError("");
@@ -298,9 +270,7 @@ export default function Reviews() {
 
     try {
       const query = nextCursor ? `?cursor=${encodeURIComponent(nextCursor)}` : "";
-      const response = await fetch(`/api/reviews${query}`, {
-        headers: { Accept: "application/json" },
-      });
+      const response = await fetch(`/api/reviews${query}`, { headers: { Accept: "application/json" } });
       const data = (await response.json()) as ReviewPage & { error?: string };
       if (!response.ok) throw new Error(data.error || "Could not load reviews.");
       setReviews((current) => nextCursor ? [...current, ...data.reviews] : data.reviews);
@@ -318,26 +288,25 @@ export default function Reviews() {
     void loadPage();
   }, []);
 
-  function storeManagementCode(id: string, code: string) {
-    setManagementCodes((current) => {
-      const next = { ...current, [id]: code };
+  function addOwnedId(id: string) {
+    setOwnedIds((current) => {
+      const next = current.includes(id) ? current : [...current, id];
       try {
-        window.localStorage.setItem(CODE_STORAGE_KEY, JSON.stringify(next));
+        window.localStorage.setItem(OWNED_IDS_STORAGE, JSON.stringify(next));
       } catch {
-        // The recovery code remains visible after posting if browser storage is unavailable.
+        // Ownership remains available for this session even if persistent browser storage is disabled.
       }
       return next;
     });
   }
 
-  function removeManagementCode(id: string) {
-    setManagementCodes((current) => {
-      const next = { ...current };
-      delete next[id];
+  function removeOwnedId(id: string) {
+    setOwnedIds((current) => {
+      const next = current.filter((ownedId) => ownedId !== id);
       try {
-        window.localStorage.setItem(CODE_STORAGE_KEY, JSON.stringify(next));
+        window.localStorage.setItem(OWNED_IDS_STORAGE, JSON.stringify(next));
       } catch {
-        // The review has already been deleted from the server.
+        // The server-side review has already been deleted.
       }
       return next;
     });
@@ -348,24 +317,21 @@ export default function Reviews() {
     setSubmitting(true);
     setSubmitError("");
     setSubmitMessage("");
-    setNewManagementCode("");
 
     try {
+      if (!ownerKey) throw new Error("This browser could not establish review ownership. Please use a modern browser and try again.");
       const response = await fetch("/api/reviews", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ displayName, tripDetails, rating, reviewText, website }),
+        body: JSON.stringify({ displayName, tripDetails, rating, reviewText, website, ownerKey }),
       });
-      const data = (await response.json()) as { review?: Review; managementCode?: string; error?: string };
+      const data = (await response.json()) as { review?: Review; error?: string };
       if (!response.ok) throw new Error(data.error || "Could not save your review.");
 
       if (data.review) {
         setReviews((current) => [data.review!, ...current]);
-        if (data.managementCode) {
-          storeManagementCode(data.review.id, data.managementCode);
-          setNewManagementCode(data.managementCode);
-        }
-        setSubmitMessage("Thanks—your review is posted and will remain available to future visitors.");
+        addOwnedId(data.review.id);
+        setSubmitMessage("Thanks—your review is posted. Edit and delete controls are available in this browser.");
       } else {
         setSubmitMessage("Thanks for your review.");
       }
@@ -387,7 +353,7 @@ export default function Reviews() {
 
   function deleteReview(id: string) {
     setReviews((current) => current.filter((review) => review.id !== id));
-    removeManagementCode(id);
+    removeOwnedId(id);
   }
 
   return (
@@ -408,6 +374,9 @@ export default function Reviews() {
             <h3 className="font-display text-2xl font-bold text-navy-900">Write a review</h3>
             <p className="mt-2 text-sm text-navy-800/65">
               Your name, rating, trip details, and review will be visible to visitors.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-navy-800/55">
+              Edit and delete controls are recognized in the same browser profile used to post. Switching devices or clearing browser data loses that automatic recognition.
             </p>
 
             <label className="mt-6 block text-sm font-semibold text-navy-900" htmlFor="review-name">
@@ -470,20 +439,6 @@ export default function Reviews() {
 
             {submitError && <p className="mt-4 text-sm font-medium text-red-700" role="alert">{submitError}</p>}
             {submitMessage && <p className="mt-4 text-sm font-medium text-green-800" role="status">{submitMessage}</p>}
-            {newManagementCode && (
-              <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-navy-900" role="status">
-                <p className="font-semibold">Save this private code to manage your review on another device.</p>
-                <p className="mt-1 text-xs">It is not shown publicly and cannot be recovered if you lose it. It is also saved in this browser.</p>
-                <code className="mt-2 block break-all rounded bg-white p-2 text-xs">{newManagementCode}</code>
-                <button
-                  type="button"
-                  onClick={() => void navigator.clipboard?.writeText(newManagementCode)}
-                  className="mt-2 inline-flex items-center gap-2 text-xs font-semibold underline"
-                >
-                  <Copy size={14} /> Copy code
-                </button>
-              </div>
-            )}
 
             <button
               type="submit"
@@ -514,8 +469,8 @@ export default function Reviews() {
                 <ReviewCard
                   key={review.id}
                   review={review}
-                  managementCode={managementCodes[review.id]}
-                  onCodeSaved={storeManagementCode}
+                  isOwner={ownedIds.includes(review.id)}
+                  ownerKey={ownerKey}
                   onUpdated={updateReview}
                   onDeleted={deleteReview}
                 />

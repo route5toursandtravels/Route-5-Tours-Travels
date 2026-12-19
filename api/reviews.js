@@ -1,14 +1,10 @@
-import {
-  createHash,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { del, get, list, put } from "@vercel/blob";
 
 const PREFIX = "reviews/";
 const PAGE_SIZE = 30;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OWNER_KEY_PATTERN = /^[0-9a-f]{64}$/i;
 
 function normalizeText(value, maxLength) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
@@ -16,19 +12,19 @@ function normalizeText(value, maxLength) {
 
 function publicReview(review) {
   if (!review) return null;
-  const { managementHash: _managementHash, ...visible } = review;
+  const { ownerHash: _ownerHash, managementHash: _managementHash, ...visible } = review;
   return visible;
 }
 
-function hashCode(code) {
-  return createHash("sha256").update(code).digest();
+function hashOwnerKey(ownerKey) {
+  return createHash("sha256").update(ownerKey).digest();
 }
 
-function codeMatches(storedHash, code) {
-  if (typeof storedHash !== "string" || !code) return false;
+function ownerKeyMatches(storedHash, ownerKey) {
+  if (typeof storedHash !== "string" || !OWNER_KEY_PATTERN.test(ownerKey)) return false;
   try {
     const expected = Buffer.from(storedHash, "hex");
-    const supplied = hashCode(code);
+    const supplied = hashOwnerKey(ownerKey);
     return expected.length === supplied.length && timingSafeEqual(expected, supplied);
   } catch {
     return false;
@@ -46,11 +42,10 @@ async function loadBlob(pathname) {
 }
 
 async function findReviewRecord(id) {
-  const directPath = `${PREFIX}${id}.json`;
-  const direct = await loadBlob(directPath);
+  const direct = await loadBlob(`${PREFIX}${id}.json`);
   if (direct) return direct;
 
-  // Also recognize records written by the first version of the review API.
+  // Also recognize records created by the original review API.
   let cursor;
   do {
     const page = await list({ prefix: PREFIX, limit: 100, cursor });
@@ -81,15 +76,15 @@ function validateReviewFields(body) {
 async function handleManagement(body, response) {
   const action = body.action;
   const id = normalizeText(body.id, 36);
-  const managementCode = normalizeText(body.managementCode, 128);
-  if (!UUID_PATTERN.test(id) || managementCode.length < 32) {
-    return response.status(400).json({ error: "Enter a valid review reference and management code." });
+  const ownerKey = normalizeText(body.ownerKey, 128);
+  if (!UUID_PATTERN.test(id) || !OWNER_KEY_PATTERN.test(ownerKey)) {
+    return response.status(400).json({ error: "Invalid review request." });
   }
 
   try {
     const record = await findReviewRecord(id);
-    if (!record || !codeMatches(record.review.managementHash, managementCode)) {
-      return response.status(403).json({ error: "The review reference or management code is incorrect." });
+    if (!record || !ownerKeyMatches(record.review.ownerHash, ownerKey)) {
+      return response.status(403).json({ error: "This browser is not the owner of that review." });
     }
 
     if (action === "authorize") {
@@ -176,21 +171,24 @@ export default async function handler(request, response) {
     return handleManagement(body, response);
   }
 
-  // Honeypot field for basic automated-spam filtering; respond normally without saving.
   if (normalizeText(body.website, 200)) {
     return response.status(201).json({ ok: true });
+  }
+
+  const ownerKey = normalizeText(body.ownerKey, 128);
+  if (!OWNER_KEY_PATTERN.test(ownerKey)) {
+    return response.status(400).json({ error: "Could not identify this browser. Please reload and try again." });
   }
 
   const validation = validateReviewFields(body);
   if (validation.error) return response.status(400).json({ error: validation.error });
 
   const id = randomUUID();
-  const managementCode = randomBytes(32).toString("base64url");
   const review = {
     id,
     ...validation.fields,
     createdAt: new Date().toISOString(),
-    managementHash: hashCode(managementCode).toString("hex"),
+    ownerHash: hashOwnerKey(ownerKey).toString("hex"),
   };
 
   try {
@@ -199,7 +197,7 @@ export default async function handler(request, response) {
       addRandomSuffix: false,
       contentType: "application/json",
     });
-    return response.status(201).json({ review: publicReview(review), managementCode });
+    return response.status(201).json({ review: publicReview(review) });
   } catch (error) {
     console.error("Review save failed", error);
     return response.status(500).json({ error: "Could not save your review. Please try again." });
