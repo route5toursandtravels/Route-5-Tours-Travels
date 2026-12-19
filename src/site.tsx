@@ -53,6 +53,7 @@ import hillsImg from "./assets/hills.jpg";
 import heritageImg from "./assets/heritage.jpg";
 import roadImg from "./assets/road.jpg";
 import mistImg from "./assets/mist.jpg";
+import route5LogoImg from "./assets/route-5-logo.jpg";
 
 export const IMG = {
   hero: heroImg,
@@ -335,9 +336,11 @@ export function SectionHeading({
 export function Logo({ light = true }: { light?: boolean }) {
   return (
     <a href="#top" className="flex items-center gap-3">
-      <span className="grid h-10 w-10 place-items-center rounded-xl bg-saffron-500 font-display text-xl font-extrabold text-navy-950 shadow-lg shadow-saffron-500/30">
-        5
-      </span>
+      <img
+        src={route5LogoImg}
+        alt="Route 5 Tours & Travels logo"
+        className="h-12 w-12 rounded-xl bg-white object-contain p-0.5 shadow-lg shadow-saffron-500/20"
+      />
       <span className="leading-none">
         <span
           className={`block font-display text-lg font-bold tracking-wide ${
@@ -357,4 +360,3 @@ export function Logo({ light = true }: { light?: boolean }) {
     </a>
   );
 }
-
