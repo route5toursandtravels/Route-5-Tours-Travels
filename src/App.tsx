@@ -220,7 +220,7 @@ function About() {
               Same Roads... New Stories...
             </p>
           </div>
-          <div className="absolute -left-4 -top-4 -z-10 h-full w-full rounded-3xl border-2 border-saffron-500/40" />
+          <div className="pointer-events-none absolute inset-0 rounded-3xl border-2 border-saffron-500/40" />
         </Reveal>
 
         <div>
