@@ -9,6 +9,7 @@ import {
   Star,
   X,
 } from "lucide-react";
+import Reviews from "./Reviews";
 import {
   ABOUT_CARDS,
   EMAIL,
@@ -971,6 +972,7 @@ export default function App() {
         <Snapshot />
         <Vision />
         <Contact />
+        <Reviews />
         <FinalStatement />
       </main>
       <Footer />
