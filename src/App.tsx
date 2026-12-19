@@ -622,18 +622,24 @@ function Contact() {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    const travelDate = form.date
+      ? new Date(`${form.date}T00:00:00`).toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
+      : "Not specified";
     const message = [
       "Hello Route 5 Tours & Travels,",
-      "",
       "Trip enquiry:",
       `Name: ${form.name.trim()}`,
       `Phone number: ${form.phone.trim()}`,
       `Pickup location: ${form.from.trim()}`,
       `Destination(s): ${form.to.trim()}`,
-      `Travel date: ${form.date || "Not specified"}`,
+      `Travel date: ${travelDate}`,
       `Passengers: ${form.pax || "Not specified"}`,
       `Additional trip details: ${form.note.trim() || "Not provided"}`,
-    ].join("\n");
+    ].join("\n\n");
     const whatsappUrl = new URL(`https://wa.me/${recipient}`);
     whatsappUrl.searchParams.set("text", message);
     window.open(whatsappUrl.toString(), "_blank", "noopener,noreferrer");
