@@ -97,6 +97,13 @@ function Header() {
               {label}
             </a>
           ))}
+          <a
+            href="#reviews"
+            onClick={() => setOpen(false)}
+            className="block border-b border-white/5 py-3 text-white/85"
+          >
+            Reviews
+          </a>
           <div className="mt-4 overflow-hidden rounded-full bg-saffron-500 text-navy-950">
             <a
               href={`tel:+91${PHONES[0]}`}
