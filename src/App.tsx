@@ -953,7 +953,15 @@ function Footer() {
         reserved. Same Roads... New Stories...
       </p>
       <p className="mt-3 text-center text-xs text-white/50">
-        Made by <span className="font-semibold text-saffron-400">Vihaan DK</span>
+        Made by{" "}
+        <a
+          href="https://github.com/vihaandk21"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-saffron-400 underline-offset-2 transition hover:text-saffron-300 hover:underline"
+        >
+          Vihaan DK
+        </a>
       </p>
     </footer>
   );
