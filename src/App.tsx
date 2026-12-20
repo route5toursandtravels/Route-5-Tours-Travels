@@ -952,6 +952,9 @@ function Footer() {
         © {new Date().getFullYear()} Route 5 Tours &amp; Travels. All rights
         reserved. Same Roads... New Stories...
       </p>
+      <p className="mt-3 text-center text-xs text-white/50">
+        Made by <span className="font-semibold text-saffron-400">Vihaan DK</span>
+      </p>
     </footer>
   );
 }
