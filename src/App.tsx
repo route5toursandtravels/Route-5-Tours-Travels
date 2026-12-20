@@ -962,6 +962,14 @@ function Footer() {
         >
           Vihaan DK
         </a>
+        <a
+          href="https://github.com/vihaandk21"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-1 block text-[11px] text-white/45 transition hover:text-saffron-300 hover:underline"
+        >
+          github.com/vihaandk21
+        </a>
       </p>
     </footer>
   );
